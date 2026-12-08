@@ -4,6 +4,13 @@
   "learning_rate": 0.001,
   "seed": 42,
   "validation_fraction": 0.2,
+  "validation_sessions": [
+    "1795184920",
+    "1795184800",
+    "1795182713",
+    "1795184547"
+  ],
+  "exclude_sessions": [],
   "spectrogram": {
     "sample_rate_hz": 48000,
     "n_fft": 1024,

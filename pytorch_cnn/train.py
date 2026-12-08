@@ -12,16 +12,27 @@ LABELS = "abcdefghijklmnopqrstuvwxyzæøå0123456789"
 
 
 def load_data(folder, config):
+    fixed_validation = config.get("validation_sessions", [])
+    excluded_sessions = config.get("exclude_sessions", [])
+    for name, ids in (("validation_sessions", fixed_validation),
+                      ("exclude_sessions", excluded_sessions)):
+        if not isinstance(ids, list) or any(not isinstance(s, str) or not s for s in ids):
+            raise ValueError(f"{name} skal være en liste med session-ID'er")
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"{name} indeholder gentagne session-ID'er")
+    if set(fixed_validation) & set(excluded_sessions):
+        raise ValueError("En validation-session kan ikke udelades")
+
     samples = []
     session_ids = set()
 
     for session_folder in sorted(folder.glob("session_*")):
         if not session_folder.is_dir():
             continue
-        if not (session_folder / "audio.wav").is_file():
-            raise ValueError(f"{session_folder}: mangler audio.wav")
+        if session_folder.name.removeprefix("session_") in excluded_sessions:
+            continue
 
-        with (session_folder / "info.jsonl").open() as file:
+        with (session_folder / "info.jsonl").open(encoding="utf-8") as file:
             records = [json.loads(line) for line in file if line.strip()]
 
         session_info = next((row for row in records if row.get("type") == "session"), None)
@@ -31,6 +42,10 @@ def load_data(folder, config):
         if not isinstance(session_id, str) or not session_id or session_id in session_ids:
             raise ValueError(f"{session_folder}: ugyldigt eller gentaget session_id")
         session_ids.add(session_id)
+        if session_id in excluded_sessions:
+            continue
+        if not (session_folder / "audio.wav").is_file():
+            raise ValueError(f"{session_folder}: mangler audio.wav")
 
         keydowns = [row for row in records
                     if row.get("type") == "key" and row.get("event") == "key_down"]
@@ -66,18 +81,27 @@ def load_data(folder, config):
     sessions = sorted({session for _, _, session in samples})
     shapes = {mel.shape for mel, _, _ in samples}
 
+    missing = sorted(set(fixed_validation) - set(sessions))
+    if missing:
+        raise ValueError(f"Validation-sessioner mangler brugbare samples: {missing}")
     if len(sessions) < 2:
         raise ValueError("Der skal være mindst to forskellige sessioner")
     if len(shapes) != 1 or min(next(iter(shapes))) < 8:
         raise ValueError("Alle arrays skal have samme størrelse, mindst 8 x 8")
 
-    random.Random(config["seed"]).shuffle(sessions)
-    fraction = config["validation_fraction"]
-    if not 0 < fraction < 1:
-        raise ValueError("validation_fraction skal være mellem 0 og 1")
-    validation_count = min(len(sessions) - 1, max(1, round(len(sessions) * fraction)))
-    train_sessions = sessions[validation_count:]
-    validation_sessions = sessions[:validation_count]
+    if fixed_validation:
+        validation_sessions = fixed_validation
+        train_sessions = [s for s in sessions if s not in validation_sessions]
+        if not train_sessions:
+            raise ValueError("Der er ingen sessioner tilbage til træning")
+    else:
+        random.Random(config["seed"]).shuffle(sessions)
+        fraction = config["validation_fraction"]
+        if not 0 < fraction < 1:
+            raise ValueError("validation_fraction skal være mellem 0 og 1")
+        validation_count = min(len(sessions) - 1, max(1, round(len(sessions) * fraction)))
+        train_sessions = sessions[validation_count:]
+        validation_sessions = sessions[:validation_count]
     print(f"Validation-sessioner: {validation_sessions}")
 
     loaders = []
