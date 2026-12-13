@@ -4,39 +4,55 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <unistd.h>
+
+// This is where train.py saves the model for the recordings folder.
+#define MODEL_PATH "recordings/best_model.pt"
 
 extern char **environ;
 
+// Wait for the Python script to finish.
+static int run_python(char *arguments[])
+{
+    pid_t process_id;
+    int start_error = posix_spawnp(&process_id, arguments[0], NULL, NULL, arguments, environ);
+    if (start_error != 0) {
+        fprintf(stderr, "Could not start %s: %s\n", arguments[1], strerror(start_error));
+        return 1;
+    }
+
+    int status;
+    while (waitpid(process_id, &status, 0) == -1) {
+        if (errno == EINTR) continue;
+        perror("Could not wait for Python");
+        return 1;
+    }
+
+    if (!WIFEXITED(status)) return 1;
+    return WEXITSTATUS(status);
+}
+
 int process_recording_with_python(const char *recording_wav_path)
 {
-    char *python_arguments[] = {
-        "python3",
-        "melSpec/gemSpec.py",
-        (char *)recording_wav_path,
-        NULL
-    };
+    // Save one mel spectrogram for each key press.
+    char *segment[] = { "python3", "melSpec/gemSpec.py", (char *)recording_wav_path, NULL };
+    if (run_python(segment) != 0) return 1;
 
-    pid_t python_process_id;
-    int python_wait_status;
-    int python_start_error = posix_spawnp(
-        &python_process_id, python_arguments[0], NULL, NULL,
-        python_arguments, environ
-    );
-
-    if (python_start_error != 0) {
-        fprintf(stderr, "Kunne ikke starte Python: %s\n", strerror(python_start_error));
-        return 1;
+    // Skip the next step if the model file is missing.
+    if (access(MODEL_PATH, F_OK) != 0) {
+        printf("No model found at %s. Skipping this step.\n", MODEL_PATH);
+        return 0;
     }
 
-    while (waitpid(python_process_id, &python_wait_status, 0) == -1) {
-        if (errno == EINTR) continue;
+    // gemSpec.py saves the spectrograms in a folder next to the WAV file.
+    const char *last_slash = strrchr(recording_wav_path, '/');
+    int folder_length = last_slash ? (int)(last_slash - recording_wav_path) : 1;
+    const char *folder = last_slash ? recording_wav_path : ".";
 
-        perror("Kunne ikke vente på Python");
-        return 1;
-    }
+    char spectrograms[256];
+    snprintf(spectrograms, sizeof(spectrograms), "%.*s/spektrogrammer", folder_length, folder);
 
-    if (!WIFEXITED(python_wait_status))
-        return 1;
-
-    return WEXITSTATUS(python_wait_status);
+    // The model guesses which keys were pressed.
+    char *predict[] = { "python3", "pytorch_cnn/process.py", spectrograms, MODEL_PATH, NULL };
+    return run_python(predict);
 }
