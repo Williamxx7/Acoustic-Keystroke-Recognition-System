@@ -2,6 +2,7 @@
 #include "storage.h"
 #include "optag.h"
 #include "mel_bridge.h"
+#include "led.h"
 #include <libwebsockets.h>
 #include <cjson/cJSON.h>
 #include <signal.h>
@@ -141,6 +142,7 @@ static void stop_recording(void){
     if (!recording) return;
 
     recording = 0;
+    led_set(0);
     reset_samples();
     int recording_stop_result = stop_record(&recorder);
     storage_stop();
@@ -196,6 +198,8 @@ static void browser_message(const char *data, size_t length){
 
             } else if (start_recording(&recorder) != 0) {
                 send_error("kunne ikke starte lydoptagelse");
+            } else {
+                led_set(1);
             }
 
         } else {
@@ -376,6 +380,8 @@ int main(int argc, char **argv){
         lws_context_destroy(context);
     return 1;
     }
+
+    led_open();
 
     //løkke for program b
     while (running && lws_service(context, 50) >= 0) {}
