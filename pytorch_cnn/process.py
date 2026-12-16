@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from passwords import PASSWORD_LIST, find_best_passwords, read_password_list
 from train import make_model
 
 
@@ -15,31 +16,48 @@ def load_model(model_path):
     return model, checkpoint["labels"]
 
 
-def predict(model, labels, path):
-    spectrogram = torch.from_numpy(np.load(path)).unsqueeze(0).unsqueeze(0)
-    probabilities = model(spectrogram).softmax(dim=1)[0]
-    best = probabilities.argmax().item()
-    return labels[best], probabilities[best].item()
+def key_chances(model, path):
+    spectrogram = torch.from_numpy(np.load(path))
+    # the model wants the shape (1, 1, height, width)
+    height, width = spectrogram.shape
+    spectrogram = spectrogram.reshape(1, 1, height, width)
+    chances = model(spectrogram).softmax(dim=1)
+    return chances[0]
+
+
+def predict(model, keys, path):
+    chances = key_chances(model, path)
+    best = chances.argmax().item()
+    return keys[best], chances[best].item()
+
+
+def sample_number(path):
+    return int(path.stem.removeprefix("sample_"))
 
 
 def main(spectrogram_folder, model_path):
-    model, labels = load_model(model_path)
-    files = sorted(
-        spectrogram_folder.glob("sample_*.npy"),
-        key=lambda path: int(path.stem.removeprefix("sample_")),
-    )
+    model, keys = load_model(model_path)
+    files = sorted(spectrogram_folder.glob("sample_*.npy"), key=sample_number)
 
     text = ""
+    presses = []
     with torch.inference_mode():
         for path in files:
-            key, probability = predict(model, labels, path)
-            text += key
-            print(f"{path.name}: {key} ({probability:.0%})")
+            chances = key_chances(model, path)
+            best = chances.argmax().item()
+            text += keys[best]
+            presses.append(chances.tolist())
+            print(f"{path.name}: {keys[best]} ({chances[best]:.0%})")
 
     print(f"\nText from the model: {text}")
 
+    passwords = read_password_list(PASSWORD_LIST, keys)
+    guesses = find_best_passwords(presses, keys, passwords)
+    print(f"Best password guesses: {', '.join(guesses)}")
+
+    lines = [text, "", "Password guesses:"] + guesses
     text_file = spectrogram_folder.parent / "tekst.txt"
-    text_file.write_text(text + "\n", encoding="utf-8")
+    text_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"Saved to {text_file}")
 
 

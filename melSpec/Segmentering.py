@@ -4,9 +4,22 @@ import numpy
 from melTransformer import mel_transform, cfg   # genbruger din transformer + config
 
 
-def find_onsets(audio, sr): # Find positionerne (i samples) hvor der skete et klik.
+def find_onsets(audio, sr): # Find positionerne (i samples) hvor en tast blev trykket ned.
+    # klik under 160 ms efter et tryk er slippet af tasten
     onsets = librosa.onset.onset_detect(y=audio, sr=sr, units="samples")
-    return onsets[::2]
+
+    # skær mic pop og stop-knap fra
+    start = 0.30 * sr
+    end = len(audio) - 0.35 * sr
+    min_gap = 0.16 * sr
+
+    presses = []
+    for onset in onsets:
+        if onset <= start or onset >= end:
+            continue
+        if len(presses) == 0 or onset - presses[-1] > min_gap:
+            presses.append(onset)
+    return numpy.array(presses)
 
 
 def cut_window(audio, onset_sample, cfg): # Klip et vindue omkring et onset
